@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지갑 소유권 탈취 점검 | Solana 지갑 보안</title>
+<style>
+  :root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--text:#e8e6e1;--dim:#9aa0ab;--warn:#f2b84b;--bad:#ff6b5e;--ok:#5fd39a;--acc:#9b8cff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif}
+  main{max-width:880px;margin:0 auto;padding:40px 20px 80px}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:-.02em}
+  .lead{color:var(--dim);margin:0 0 28px;word-break:keep-all}
+  form{display:flex;gap:8px;flex-wrap:wrap}
+  input{flex:1 1 420px;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:12px 14px;border-radius:8px;font:14px ui-monospace,Consolas,monospace}
+  button{background:var(--acc);color:#111;border:0;border-radius:8px;padding:12px 18px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  .opts{margin-top:10px;color:var(--dim);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .opts input{flex:0 0 auto;padding:6px 8px;width:auto}
+  #status{margin:18px 0;color:var(--dim);font-size:14px;min-height:22px}
+  .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .card b{display:block;font-size:26px}
+  .card span{color:var(--dim);font-size:12px;word-break:keep-all}
+  .bad b{color:var(--bad)} .warn b{color:var(--warn)} .ok b{color:var(--ok)}
+  h2{font-size:17px;margin:28px 0 8px}
+  .item{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:8px;padding:12px 14px;margin:8px 0;word-break:break-all}
+  .item.warn{border-left-color:var(--warn)}
+  .item .t{font-weight:700;word-break:keep-all}
+  .mono{font:12.5px ui-monospace,Consolas,monospace;color:var(--dim)}
+  a{color:var(--acc)}
+  .empty{color:var(--dim);font-size:14px}
+  .note{margin-top:36px;color:var(--dim);font-size:13px;border-top:1px solid var(--line);padding-top:16px;word-break:keep-all}
+  @media (max-width:600px){.sum{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main>
+  <h1>지갑 소유권 탈취 점검</h1>
+  <p class="lead">솔라나 피싱 가운데는 토큰을 바로 빼 가지 않고 <b>지갑이나 토큰 계정의 소유권을 공격자 쪽으로 바꾸는</b> 수법이 있습니다. 서명 한 번이면 소유권이 넘어가고, 지갑 화면에는 잔액 변화가 보이지 않아 피해를 늦게 알게 됩니다. 2025년 12월 SlowMist가 공개한 사례에서는 한 피해자가 이 수법으로 300만 달러 이상을 잃었습니다. 지갑 주소를 넣으면 거래 기록에서 소유권 이전, 지갑 소유 프로그램 변경, 아직 남아 있는 출금 위임을 찾아 보여 줍니다. 키나 서명은 요구하지 않고 공개 블록체인 기록만 읽습니다.</p>
+
+  <form id="f">
+    <input id="addr" placeholder="지갑 주소 또는 거래 서명(signature)을 붙여 넣으세요" autocomplete="off" spellcheck="false">
+    <button id="go">점검</button>
+  </form>
+  <div class="opts">
+    <label>최근 거래 <input id="lim" type="number" value="150" min="10" max="1000" step="10"> 건 검사</label>
+    <label>네트워크 <select id="net" style="background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px">
+      <option value="https://api.mainnet-beta.solana.com">메인넷</option>
+      <option value="https://api.devnet.solana.com">데브넷(시험망)</option></select></label>
+    <label>RPC <input id="rpc" value="https://api.mainnet-beta.solana.com" style="width:300px"></label>
+  </div>
+  <div class="opts">시연용 예시: <a href="?net=devnet&q=BVjf2xnRVvpLscmDPYbQbhstbFeEVJX3vvPTfsWjFV6e">피싱 서명을 재현한 데브넷 시험 지갑 점검하기</a></div>
+  <div id="status"></div>
+  <div id="out"></div>
+
+  <div class="note">
+    <b>찾는 것</b><br>
+    ① 토큰 계정 소유자 변경(SPL Token / Token-2022 <code>SetAuthority</code>, 종류 <code>AccountOwner</code>): 이 지갑의 토큰 계정이 다른 주소로 넘어간 기록과 그 계정의 현재 소유자<br>
+    ② 지갑 자체의 소유 프로그램 변경(System <code>Assign</code>): 지갑이 시스템 프로그램이 아닌 다른 프로그램에 묶인 기록과 지갑의 현재 상태<br>
+    ③ 지금 남아 있는 출금 위임(<code>Approve</code>): 다른 주소가 이 지갑의 토큰을 옮길 수 있는 상태<br>
+    ④ 논스 계정 권한 이전(<code>AuthorizeNonce</code>): 미리 서명된 거래를 남이 나중에 실행할 수 있게 되는 기록<br><br>
+    공개 RPC는 요청 수 제한이 있어 검사 건수를 크게 잡으면 느려집니다. 결과는 위험 신호이며, 각 항목의 거래 링크를 열어 직접 확인하십시오.
+  </div>
+</main>
+<script>
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN22 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const SYS = "11111111111111111111111111111111";
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rid = 0;
+
+async function rpc(method, params, tries = 6) {
+  for (let i = 0; i < tries; i++) {
+    let r;
+    try {
+      r = await fetch($("rpc").value.trim(), {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({jsonrpc: "2.0", id: ++rid, method, params})});
+    } catch (e) { await sleep(1500 * (i + 1)); continue; }
+    if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
+    const j = await r.json();
+    if (j.error) { if (/rate|429|Too many/i.test(j.error.message)) { await sleep(1500 * (i + 1)); continue; } throw new Error(j.error.message); }
+    return j.result;
+  }
+  throw new Error("RPC 요청 제한에 걸렸습니다. 잠시 뒤 다시 시도하거나 다른 RPC 주소를 넣어 주세요.");
+}
+
+const short = a => a ? a.slice(0, 4) + "…" + a.slice(-4) : "";
+const cl = () => $("rpc").value.includes("devnet") ? "?cluster=devnet" : "";
+const tx = s => `<a href="https://solscan.io/tx/${s}${cl()}" target="_blank" rel="noopener">${short(s)}</a>`;
+const acct = a => `<a href="https://solscan.io/account/${a}${cl()}" target="_blank" rel="noopener">${a}</a>`;
+const when = t => t ? new Date(t * 1000).toLocaleString("ko-KR") : "시각 미상";
+
+function allIx(t) {
+  const out = [];
+  const m = t.transaction.message;
+  (m.instructions || []).forEach(ix => out.push(ix));
+  (t.meta && t.meta.innerInstructions || []).forEach(g => g.instructions.forEach(ix => out.push(ix)));
+  return out;
+}
+
+function analyzeTx(t, sig, wallet) {
+  const hits = [];
+  if (!t || !t.meta) return hits;
+  const failed = !!t.meta.err;
+  for (const ix of allIx(t)) {
+    const p = ix.parsed; if (!p || typeof p !== "object") continue;
+    const info = p.info || {};
+    const isTok = ix.programId === TOKEN || ix.programId === TOKEN22;
+    if (isTok && p.type === "setAuthority" && info.authorityType === "accountOwner") {
+      const oldOwner = info.authority || info.multisigAuthority;
+      if (!wallet || oldOwner === wallet)
+        hits.push({kind: "owner", sig, time: t.blockTime, failed, account: info.account, from: oldOwner, to: info.newAuthority});
+    }
+    if (ix.programId === SYS && (p.type === "assign" || p.type === "assignWithSeed")) {
+      const a = info.account;
+      if (!wallet || a === wallet)
+        hits.push({kind: "assign", sig, time: t.blockTime, failed, account: a, to: info.owner});
+    }
+    if (isTok && (p.type === "approve" || p.type === "approveChecked")) {
+      if (!wallet || info.owner === wallet || info.multisigOwner === wallet)
+        hits.push({kind: "approve", sig, time: t.blockTime, failed, account: info.source, to: info.delegate,
+          amount: info.amount || (info.tokenAmount && info.tokenAmount.uiAmountString)});
+    }
+    if (ix.programId === SYS && p.type === "authorizeNonce") {
+      if (!wallet || info.nonceAuthority === wallet)
+        hits.push({kind: "nonce", sig, time: t.blockTime, failed, account: info.nonceAccount, from: info.nonceAuthority, to: info.newAuthorized});
+    }
+  }
+  return hits;
+}
+
+async function currentState(account) {
+  try {
+    const r = await rpc("getAccountInfo", [account, {encoding: "jsonParsed"}]);
+    const v = r && r.value; if (!v) return {closed: true};
+    const i = v.data && v.data.parsed && v.data.parsed.info || {};
+    return {program: v.owner, owner: i.owner, mint: i.mint, amount: i.tokenAmount && i.tokenAmount.uiAmountString};
+  } catch (e) { return {}; }
+}
+
+async function liveDelegates(wallet) {
+  const out = [];
+  for (const prog of [TOKEN, TOKEN22]) {
+    const r = await rpc("getTokenAccountsByOwner", [wallet, {programId: prog}, {encoding: "jsonParsed"}]);
+    for (const a of r.value) {
+      const i = a.account.data.parsed.info;
+      if (i.delegate) out.push({account: a.pubkey, mint: i.mint, delegate: i.delegate,
+        delegated: i.delegatedAmount && i.delegatedAmount.uiAmountString, balance: i.tokenAmount.uiAmountString});
+    }
+  }
+  return out;
+}
+
+const LABEL = {approve: "출금 위임(Approve)", nonce: "논스 계정 권한 이전"};
+
+function render(wallet, hits, live, cur, walletState, scanned) {
+  const ok = hits.filter(h => !h.failed);
+  const n = k => ok.filter(h => h.kind === k).length;
+  const lost = ok.filter(h => h.kind === "owner" && cur[h.account] && cur[h.account].owner && cur[h.account].owner !== wallet).length;
+  const wBad = walletState && walletState.program && walletState.program !== SYS;
+  let h = "";
+  if (wBad) h += `<div class="item"><div class="t">경고: 이 지갑은 지금 시스템 프로그램이 아니라 ${short(walletState.program)} 프로그램 소유입니다. 일반 지갑에서는 나타나지 않는 상태입니다.</div><div class="mono">현재 소유 프로그램 ${acct(walletState.program)}</div></div>`;
+  h += `<div class="sum">
+    <div class="card ${n("owner") ? "bad" : "ok"}"><b>${n("owner")}</b><span>토큰 계정 소유자 변경 (지금도 남의 소유 ${lost})</span></div>
+    <div class="card ${n("assign") || wBad ? "bad" : "ok"}"><b>${n("assign")}</b><span>지갑 소유 프로그램 변경</span></div>
+    <div class="card ${live.length ? "warn" : "ok"}"><b>${live.length}</b><span>지금 남아 있는 출금 위임</span></div>
+    <div class="card"><b>${scanned}</b><span>검사한 거래 수</span></div></div>`;
+  const sec = (title, list) => { h += `<h2>${title}</h2>` + (list.length ? list.join("") : `<div class="empty">발견되지 않았습니다.</div>`); };
+  sec("① 토큰 계정 소유자 변경", ok.filter(x => x.kind === "owner").map(x => {
+    const c = cur[x.account] || {};
+    const state = c.closed ? "지금은 닫힌 계정" : (wallet && c.owner === wallet) ? "지금은 다시 이 지갑 소유" : c.owner ? `지금 소유자 ${acct(c.owner)}` : "현재 상태 조회 실패";
+    return `<div class="item"><div class="t">${when(x.time)} · 소유자가 ${short(x.from)} 에서 ${short(x.to)} 로 바뀜</div>
+      <div class="mono">토큰 계정 ${acct(x.account)}<br>새 소유자 ${acct(x.to)}<br>${state}${c.mint ? ` · 토큰 ${short(c.mint)} 잔액 ${c.amount}` : ""}<br>거래 ${tx(x.sig)}</div></div>`;
+  }));
+  sec("② 지갑 소유 프로그램 변경", ok.filter(x => x.kind === "assign").map(x =>
+    `<div class="item"><div class="t">${when(x.time)} · 계정이 ${short(x.to)} 프로그램 소유로 바뀜</div><div class="mono">대상 ${acct(x.account)}<br>새 소유 프로그램 ${acct(x.to)}<br>거래 ${tx(x.sig)}</div></div>`));
+  sec("③ 지금 남아 있는 출금 위임", live.map(x =>
+    `<div class="item warn"><div class="t">위임받은 주소 ${short(x.delegate)} 가 최대 ${x.delegated} 개를 옮길 수 있음</div><div class="mono">토큰 ${acct(x.mint)}<br>토큰 계정 ${acct(x.account)} · 잔액 ${x.balance}<br>위임받은 주소 ${acct(x.delegate)}</div></div>`));
+  sec("④ 과거 위임·논스 권한 기록", ok.filter(x => x.kind === "approve" || x.kind === "nonce").map(x =>
+    `<div class="item warn"><div class="t">${when(x.time)} · ${LABEL[x.kind]}${x.amount ? ` (수량 ${x.amount})` : ""}</div><div class="mono">계정 ${acct(x.account)}<br>받은 주소 ${acct(x.to)}<br>거래 ${tx(x.sig)}</div></div>`));
+  const failedN = hits.length - ok.length;
+  if (failedN) h += `<p class="empty">실패한 거래 안의 위험 지시 ${failedN}건은 실제로 실행되지 않아 목록에서 뺐습니다.</p>`;
+  $("out").innerHTML = h;
+}
+
+async function runSig(sig) {
+  $("status").textContent = "거래 하나를 읽는 중…";
+  const t = await rpc("getTransaction", [sig, {encoding: "jsonParsed", maxSupportedTransactionVersion: 0}]);
+  if (!t) throw new Error("거래를 찾지 못했습니다.");
+  const hits = analyzeTx(t, sig, null);
+  const cur = {};
+  for (const x of hits.filter(x => x.kind === "owner")) cur[x.account] = await currentState(x.account);
+  const wallet = (hits.find(x => x.from) || {}).from || null;
+  render(wallet, hits, [], cur, null, 1);
+  $("status").textContent = hits.length ? `이 거래에서 위험 지시 ${hits.length}건을 찾았습니다.` : "이 거래에는 찾는 위험 지시가 없습니다.";
+}
+
+async function runWallet(w) {
+  const limit = Math.max(10, Math.min(1000, +$("lim").value || 150));
+  const sigs = []; let before;
+  while (sigs.length < limit) {
+    $("status").textContent = `거래 목록을 가져오는 중… ${sigs.length}건`;
+    const want = Math.min(1000, limit - sigs.length);
+    const r = await rpc("getSignaturesForAddress", [w, before ? {limit: want, before} : {limit: want}]);
+    if (!r.length) break;
+    sigs.push(...r); before = r[r.length - 1].signature;
+    if (r.length < want) break;
+  }
+  const hits = []; let done = 0;
+  const queue = sigs.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const s = queue.shift();
+      try {
+        const t = await rpc("getTransaction", [s.signature, {encoding: "jsonParsed", maxSupportedTransactionVersion: 0}]);
+        hits.push(...analyzeTx(t, s.signature, w));
+      } catch (e) { /* skip one tx */ }
+      done++;
+      $("status").textContent = `거래 내용 검사 중… ${done}/${sigs.length} · 위험 신호 ${hits.filter(h => !h.failed).length}건`;
+      await sleep(150);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  $("status").textContent = "현재 상태를 확인하는 중…";
+  const cur = {};
+  for (const x of hits.filter(x => x.kind === "owner" && !x.failed)) if (!cur[x.account]) cur[x.account] = await currentState(x.account);
+  const walletState = await currentState(w);
+  let live = [];
+  try { live = await liveDelegates(w); } catch (e) {}
+  hits.sort((a, b) => (b.time || 0) - (a.time || 0));
+  render(w, hits, live, cur, walletState, sigs.length);
+  $("status").textContent = `완료 · 최근 거래 ${sigs.length}건 검사`;
+}
+
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const v = $("addr").value.trim();
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,90}$/.test(v)) { $("status").textContent = "솔라나 주소나 거래 서명 형식이 아닙니다."; return; }
+  $("go").disabled = true; $("out").innerHTML = "";
+  const u = new URL(location); u.searchParams.set("q", v);
+  if ($("rpc").value.includes("devnet")) u.searchParams.set("net", "devnet"); else u.searchParams.delete("net");
+  history.replaceState(null, "", u);
+  try { v.length > 50 ? await runSig(v) : await runWallet(v); }
+  catch (err) { $("status").textContent = "오류: " + err.message; }
+  finally { $("go").disabled = false; }
+});
+$("net").addEventListener("change", () => { $("rpc").value = $("net").value; });
+const sp = new URLSearchParams(location.search);
+if (sp.get("net") === "devnet") { $("net").selectedIndex = 1; $("rpc").value = $("net").value; }
+const q = sp.get("q");
+if (q) { $("addr").value = q; $("f").requestSubmit(); }
+</script>
+</body>
+</html>
