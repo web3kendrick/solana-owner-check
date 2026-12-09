@@ -1,5 +1,10 @@
 [프로젝트명] 지갑 소유권 탈취 점검 (Solana Owner-Hijack Check)
 
+> **피칭 영상 (3분)**: https://youtu.be/4TdwhETpfcE  
+> **데모 영상 (사용 시나리오)**: https://youtu.be/LxTwDzGnIOw  
+> **라이브 데모**: https://web3kendrick.github.io/solana-owner-check/?net=devnet&q=BVjf2xnRVvpLscmDPYbQbhstbFeEVJX3vvPTfsWjFV6e
+
+
 ## 한 줄 소개
 피싱 서명 한 번으로 지갑이나 토큰 계정의 소유권이 공격자에게 넘어갔는지, 지갑 주소만 넣으면 공개 블록체인 기록으로 찾아 주는 솔라나 지갑 보안 점검 도구입니다.
 
